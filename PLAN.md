@@ -2,7 +2,7 @@
 
 Questo documento contiene il piano d'azione per lo sviluppo dell'app SpamBlocker e lo stato attuale di ogni task.
 
-## Stato Globale: 85% completato
+## Stato Globale: 100% completato ✅
 
 ---
 
@@ -24,19 +24,20 @@ Questo documento contiene il piano d'azione per lo sviluppo dell'app SpamBlocker
 ### ✅ Task 4: UI Principale e Integrazione Registro Chiamate
 *   **Stato:** COMPLETATO
 *   **Descrizione:** Lettura del registro chiamate di sistema e UI per aggiungere numeri alla blacklist.
-*   **Risultato:** Elenco chiamate visibile nella home e dialog per aggiungere regole di blocco con un tap.
+*   **Risultato:** Elenco chiamate visibile nella home e gestione completa della blacklist con schede grafiche.
 
 ### ✅ Task 5: Funzionalità di Importazione ed Esportazione
 *   **Stato:** COMPLETATO
 *   **Descrizione:** Esportazione e importazione della blacklist da file TXT o CSV tramite Storage Access Framework.
 *   **Risultato:** Parser CSV integrato con il sistema di file di Android. Esportazione e Importazione accessibili dal menù ad hamburger.
 
-### ⏳ Task 6: Schermate "Impostazioni" e "Info"
-*   **Stato:** IN ATTESA
+### ✅ Task 6: Schermate "Impostazioni" e "Info"
+*   **Stato:** COMPLETATO
 *   **Descrizione:** Completamento delle viste secondarie per configurazioni globali e informazioni sull'app.
 
 ---
 **Note Tecniche:**
 - Il progetto utilizza **Kotlin 2.0.0** e **AGP 9.2**.
 - Supporto per **Android 10+** (API 29) grazie a `CallScreeningService`.
-- Database **Room** con supporto per match di tipo radice (LIKE query).
+- Database **Room** con supporto per match di tipo radice.
+- Normalizzazione dei numeri integrata per gestire prefissi internazionali (+39, 0039).

@@ -12,6 +12,9 @@ interface BlacklistDao {
     @Query("SELECT * FROM blacklist_rules")
     fun getAllRules(): Flow<List<BlacklistRule>>
 
+    @Query("SELECT * FROM blacklist_rules")
+    fun getAllRulesSync(): List<BlacklistRule>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     fun insertRule(rule: BlacklistRule)
 

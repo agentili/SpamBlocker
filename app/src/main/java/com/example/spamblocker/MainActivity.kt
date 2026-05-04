@@ -22,12 +22,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.spamblocker.data.AppDatabase
@@ -35,7 +40,6 @@ import com.example.spamblocker.data.BlacklistRule
 import com.example.spamblocker.data.BlockAction
 import com.example.spamblocker.data.MatchType
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
 import java.util.*
 
 sealed class Screen {
@@ -156,7 +160,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun requestCallScreeningRole() {
+    fun requestCallScreeningRole() {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
             val roleManager = getSystemService(Context.ROLE_SERVICE) as RoleManager
             if (!roleManager.isRoleHeld(RoleManager.ROLE_CALL_SCREENING)) {
@@ -169,7 +173,23 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun SpamBlockerTheme(content: @Composable () -> Unit) {
+    val indigoColorScheme = lightColorScheme(
+        primary = Color(0xFF3F51B5), // Indigo 500
+        onPrimary = Color.White,
+        primaryContainer = Color(0xFFE8EAF6), // Indigo 50
+        onPrimaryContainer = Color(0xFF1A237E), // Indigo 900
+        secondary = Color(0xFF5C6BC0), // Indigo 400
+        onSecondary = Color.White,
+        secondaryContainer = Color(0xFFC5CAE9), // Indigo 100
+        onSecondaryContainer = Color(0xFF283593), // Indigo 800
+        surface = Color(0xFFFAF9FF),
+        onSurface = Color(0xFF1B1B1F),
+        surfaceVariant = Color(0xFFE2E2EC),
+        onSurfaceVariant = Color(0xFF45464F)
+    )
+
     MaterialTheme(
+        colorScheme = indigoColorScheme,
         content = content
     )
 }
@@ -185,46 +205,42 @@ fun MainScreen(
     var expanded by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val dao = remember { AppDatabase.getDatabase(context).blacklistDao() }
     
-    var callLogs by remember { mutableStateOf(listOf<CallLogEntry>()) }
-    var selectedCall by remember { mutableStateOf<CallLogEntry?>(null) }
-    var showSelectedCallDialog by remember { mutableStateOf(false) }
-    var showManualAddDialog by remember { mutableStateOf(false) }
+    val blacklistRules by dao.getAllRules().collectAsState(initial = emptyList())
+    
+    var ruleToEdit by remember { mutableStateOf<BlacklistRule?>(null) }
+    var showAddDialog by remember { mutableStateOf(false) }
+    
+    // Controllo stato del ruolo Call Screening
+    var isRoleHeld by remember { mutableStateOf(true) }
+    val roleManager = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+        context.getSystemService(RoleManager::class.java)
+    } else null
 
     LaunchedEffect(Unit) {
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALL_LOG) == PackageManager.PERMISSION_GRANTED) {
-            callLogs = getCallLog(context)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q && roleManager != null) {
+            isRoleHeld = roleManager.isRoleHeld(RoleManager.ROLE_CALL_SCREENING)
         }
     }
 
-    if (showSelectedCallDialog && selectedCall != null) {
+    if (showAddDialog || ruleToEdit != null) {
         AddBlacklistDialog(
-            initialNumber = selectedCall!!.number,
-            onDismiss = { showSelectedCallDialog = false },
+            initialRule = ruleToEdit,
+            onDismiss = { 
+                showAddDialog = false
+                ruleToEdit = null
+            },
             onConfirm = { rule ->
                 scope.launch {
                     withContext(Dispatchers.IO) {
-                        AppDatabase.getDatabase(context).blacklistDao().insertRule(rule)
+                        dao.insertRule(rule)
                     }
-                    Toast.makeText(context, "Aggiunto alla Blacklist", Toast.LENGTH_SHORT).show()
+                    val msg = if (ruleToEdit == null) "Aggiunto alla Blacklist" else "Regola aggiornata"
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                 }
-                showSelectedCallDialog = false
-            }
-        )
-    }
-
-    if (showManualAddDialog) {
-        AddBlacklistDialog(
-            initialNumber = "",
-            onDismiss = { showManualAddDialog = false },
-            onConfirm = { rule ->
-                scope.launch {
-                    withContext(Dispatchers.IO) {
-                        AppDatabase.getDatabase(context).blacklistDao().insertRule(rule)
-                    }
-                    Toast.makeText(context, "Aggiunto alla Blacklist", Toast.LENGTH_SHORT).show()
-                }
-                showManualAddDialog = false
+                showAddDialog = false
+                ruleToEdit = null
             }
         )
     }
@@ -280,7 +296,7 @@ fun MainScreen(
         },
         floatingActionButton = {
             FloatingActionButton(
-                onClick = { showManualAddDialog = true },
+                onClick = { showAddDialog = true },
                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
             ) {
@@ -289,31 +305,69 @@ fun MainScreen(
                     contentDescription = "Aggiungi numero"
                 )
             }
-        },
-        floatingActionButtonPosition = FabPosition.End
+        }
     ) { innerPadding ->
-        if (callLogs.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "Nessuna chiamata trovata o permesso mancante",
-                    style = MaterialTheme.typography.bodyLarge
-                )
+        Column(modifier = Modifier.padding(innerPadding)) {
+            if (!isRoleHeld && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        (context as? MainActivity)?.requestCallScreeningRole()
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "L'app non è attiva. Clicca qui per abilitarla.",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    }
+                }
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-            ) {
-                items(callLogs) { entry ->
-                    CallLogItem(entry) {
-                        selectedCall = entry
-                        showSelectedCallDialog = true
+
+            if (blacklistRules.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "La tua blacklist è vuota",
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .weight(1f)
+                        .padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(vertical = 16.dp)
+                ) {
+                    items(blacklistRules, key = { it.id }) { rule ->
+                        BlacklistRuleItem(
+                            rule = rule,
+                            onEdit = { ruleToEdit = rule },
+                            onDelete = {
+                                scope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        dao.deleteRule(rule)
+                                    }
+                                    Toast.makeText(context, "Regola rimossa", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        )
                     }
                 }
             }
@@ -322,36 +376,78 @@ fun MainScreen(
 }
 
 @Composable
-fun CallLogItem(entry: CallLogEntry, onClick: () -> Unit) {
-    val sdf = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault())
-    val dateString = sdf.format(Date(entry.date))
+fun BlacklistRuleItem(
+    rule: BlacklistRule,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .padding(16.dp)
+                .fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (rule.matchType == MatchType.PREFIX) "${rule.number}*" else rule.number,
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f)
+            )
 
-    ListItem(
-        modifier = Modifier.clickable { onClick() },
-        headlineContent = { Text(entry.cachedName ?: entry.number) },
-        supportingContent = { Text(dateString) },
-        trailingContent = {
-            val typeText = when (entry.type) {
-                CallLog.Calls.INCOMING_TYPE -> "In entrata"
-                CallLog.Calls.OUTGOING_TYPE -> "In uscita"
-                CallLog.Calls.MISSED_TYPE -> "Persa"
-                else -> "Altro"
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.2f),
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                modifier = Modifier.padding(horizontal = 8.dp)
+            ) {
+                Text(
+                    text = if (rule.action == BlockAction.BLOCK) "BLOCCA" else "SILENZIA",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                )
             }
-            Text(typeText)
+
+            IconButton(onClick = onEdit) {
+                Icon(
+                    imageVector = Icons.Default.Edit,
+                    contentDescription = "Modifica",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            IconButton(onClick = onDelete) {
+                Icon(
+                    imageVector = Icons.Default.Delete,
+                    contentDescription = "Elimina",
+                    tint = MaterialTheme.colorScheme.error
+                )
+            }
         }
-    )
+    }
 }
+
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AddBlacklistDialog(initialNumber: String, onDismiss: () -> Unit, onConfirm: (BlacklistRule) -> Unit) {
-    var number by remember { mutableStateOf(initialNumber) }
-    var isWildcard by remember { mutableStateOf(false) }
-    var isSilence by remember { mutableStateOf(false) }
+fun AddBlacklistDialog(
+    initialRule: BlacklistRule? = null,
+    initialNumber: String = "",
+    onDismiss: () -> Unit,
+    onConfirm: (BlacklistRule) -> Unit
+) {
+    var number by remember { mutableStateOf(initialRule?.number ?: initialNumber) }
+    var isWildcard by remember { mutableStateOf(initialRule?.matchType == MatchType.PREFIX) }
+    var isSilence by remember { mutableStateOf(initialRule?.action == BlockAction.SILENCE) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Aggiungi Numero") },
+        title = { Text(if (initialRule == null) "Aggiungi Numero" else "Modifica Numero") },
         text = {
             Column {
                 OutlinedTextField(
@@ -372,14 +468,28 @@ fun AddBlacklistDialog(initialNumber: String, onDismiss: () -> Unit, onConfirm: 
                     Switch(checked = isWildcard, onCheckedChange = { isWildcard = it })
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().clickable { isSilence = !isSilence }.padding(vertical = 8.dp)
+                Text("Tipo di Azione", style = MaterialTheme.typography.labelLarge)
+                Spacer(modifier = Modifier.height(8.dp))
+                
+                SingleChoiceSegmentedButtonRow(
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Silenzia (invece di Bloccare)", modifier = Modifier.weight(1f))
-                    Switch(checked = isSilence, onCheckedChange = { isSilence = it })
+                    SegmentedButton(
+                        selected = isSilence,
+                        onClick = { isSilence = true },
+                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
+                    ) {
+                        Text("Silenzio")
+                    }
+                    SegmentedButton(
+                        selected = !isSilence,
+                        onClick = { isSilence = false },
+                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
+                    ) {
+                        Text("Blocco")
+                    }
                 }
             }
         },
@@ -389,7 +499,14 @@ fun AddBlacklistDialog(initialNumber: String, onDismiss: () -> Unit, onConfirm: 
                     if (number.isNotBlank()) {
                         val matchType = if (isWildcard) MatchType.PREFIX else MatchType.EXACT
                         val action = if (isSilence) BlockAction.SILENCE else BlockAction.BLOCK
-                        onConfirm(BlacklistRule(number = number, matchType = matchType, action = action))
+                        onConfirm(
+                            BlacklistRule(
+                                id = initialRule?.id ?: 0,
+                                number = number,
+                                matchType = matchType,
+                                action = action
+                            )
+                        )
                     }
                 },
                 enabled = number.isNotBlank()
@@ -426,13 +543,18 @@ fun SettingsScreen(onBack: () -> Unit) {
             
             var notificationsEnabled by remember { mutableStateOf(true) }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Notifiche blocchi", modifier = Modifier.weight(1f))
+                Text("Mostra notifiche sui blocchi", modifier = Modifier.weight(1f))
                 Switch(checked = notificationsEnabled, onCheckedChange = { notificationsEnabled = it })
             }
             
-            Spacer(modifier = Modifier.height(8.dp))
-            Text("Lo stato del servizio di blocco è gestito dal sistema Android una volta che l'app è impostata come predefinita.", 
-                style = MaterialTheme.typography.bodySmall)
+            Spacer(modifier = Modifier.height(24.dp))
+            
+            Text("Stato Servizio", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "L'app deve essere impostata come app predefinita per il filtro chiamate per poter funzionare correttamente.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
@@ -443,7 +565,7 @@ fun InfoScreen(onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Info") },
+                title = { Text("Informazioni") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Indietro")
@@ -454,14 +576,26 @@ fun InfoScreen(onBack: () -> Unit) {
     ) { padding ->
         Column(
             modifier = Modifier.padding(padding).fillMaxSize().padding(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            Icon(
+                imageVector = Icons.Default.Info,
+                contentDescription = null,
+                modifier = Modifier.size(64.dp),
+                tint = MaterialTheme.colorScheme.primary
+            )
+            Spacer(modifier = Modifier.height(16.dp))
             Text("Spam Blocker", style = MaterialTheme.typography.headlineMedium)
-            Text("Versione 1.0.0", style = MaterialTheme.typography.bodyMedium)
+            Text("Versione 1.1.0", style = MaterialTheme.typography.bodyMedium)
             Spacer(modifier = Modifier.height(24.dp))
-            Text("Proteggi il tuo telefono dalle chiamate indesiderate usando blacklist personalizzate e radici numeriche.",
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            Text(
+                "Proteggi la tua privacy bloccando le chiamate indesiderate. " +
+                "Puoi inserire numeri esatti o intere radici numeriche (es. 0680*).",
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                style = MaterialTheme.typography.bodyLarge
+            )
+            Spacer(modifier = Modifier.weight(1f))
+            Text("Sviluppato con ❤️ per Android", style = MaterialTheme.typography.labelSmall)
         }
     }
 }
