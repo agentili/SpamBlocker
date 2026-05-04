@@ -5,6 +5,7 @@ import android.telecom.Call
 import android.telecom.CallScreeningService
 import android.util.Log
 import com.example.spamblocker.PhoneNumberUtils
+import com.example.spamblocker.CallFilterEngine
 import com.example.spamblocker.data.AppDatabase
 import com.example.spamblocker.data.BlockAction
 import com.example.spamblocker.data.MatchType
@@ -37,14 +38,7 @@ class CallBlockerService : CallScreeningService() {
                 val dao = AppDatabase.getDatabase(applicationContext).blacklistDao()
                 val allRules = dao.getAllRulesSync()
                 
-                val matchingRule = allRules.find { rule ->
-                    val normalizedRule = PhoneNumberUtils.normalize(rule.number)
-                    if (rule.matchType == MatchType.PREFIX) {
-                        normalizedIncoming.startsWith(normalizedRule)
-                    } else {
-                        normalizedIncoming == normalizedRule
-                    }
-                }
+                val matchingRule = CallFilterEngine.findMatchingRule(rawNumber, allRules)
                 
                 val responseBuilder = CallResponse.Builder()
 

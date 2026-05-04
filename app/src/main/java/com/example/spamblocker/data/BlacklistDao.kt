@@ -18,6 +18,11 @@ interface BlacklistDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     fun insertRule(rule: BlacklistRule)
 
+    @androidx.room.Transaction
+    fun insertAllRules(rules: List<BlacklistRule>) {
+        rules.forEach { insertRule(it) }
+    }
+
     @Delete
     fun deleteRule(rule: BlacklistRule)
 

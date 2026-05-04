@@ -35,12 +35,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import com.example.spamblocker.data.AppDatabase
-import com.example.spamblocker.data.BlacklistRule
-import com.example.spamblocker.data.BlockAction
-import com.example.spamblocker.data.MatchType
+import com.example.spamblocker.data.*
 import kotlinx.coroutines.launch
 import java.util.*
+import android.text.format.DateUtils
+import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Call
 
 sealed class Screen {
     object Main : Screen()
@@ -145,9 +147,7 @@ class MainActivity : ComponentActivity() {
                 if (csvData != null) {
                     val rules = csvToBlacklist(csvData)
                     val dao = AppDatabase.getDatabase(this@MainActivity).blacklistDao()
-                    for (rule in rules) {
-                        dao.insertRule(rule)
-                    }
+                    dao.insertAllRules(rules)
                     withContext(Dispatchers.Main) {
                         Toast.makeText(this@MainActivity, "Importazione di ${rules.size} regole completata", Toast.LENGTH_SHORT).show()
                     }
@@ -207,11 +207,6 @@ fun MainScreen(
     val scope = rememberCoroutineScope()
     val dao = remember { AppDatabase.getDatabase(context).blacklistDao() }
     
-    val blacklistRules by dao.getAllRules().collectAsState(initial = emptyList())
-    
-    var ruleToEdit by remember { mutableStateOf<BlacklistRule?>(null) }
-    var showAddDialog by remember { mutableStateOf(false) }
-    
     // Controllo stato del ruolo Call Screening
     var isRoleHeld by remember { mutableStateOf(true) }
     val roleManager = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
@@ -224,23 +219,43 @@ fun MainScreen(
         }
     }
 
-    if (showAddDialog || ruleToEdit != null) {
+    val blacklistRules by dao.getAllRules().collectAsState(initial = emptyList())
+    var selectedTab by remember { mutableIntStateOf(0) }
+    
+    var callLogEntries by remember { mutableStateOf<List<CallLogEntry>>(emptyList()) }
+    
+    var ruleToEdit by remember { mutableStateOf<BlacklistRule?>(null) }
+    var showAddDialog by remember { mutableStateOf(false) }
+    var numberToAddFromLog by remember { mutableStateOf("") }
+
+    LaunchedEffect(selectedTab) {
+        if (selectedTab == 1) {
+            withContext(Dispatchers.IO) {
+                callLogEntries = getCallLog(context)
+            }
+        }
+    }
+
+    if (showAddDialog || ruleToEdit != null || numberToAddFromLog.isNotEmpty()) {
         AddBlacklistDialog(
             initialRule = ruleToEdit,
+            initialNumber = numberToAddFromLog,
             onDismiss = { 
                 showAddDialog = false
                 ruleToEdit = null
+                numberToAddFromLog = ""
             },
             onConfirm = { rule ->
                 scope.launch {
                     withContext(Dispatchers.IO) {
                         dao.insertRule(rule)
                     }
-                    val msg = if (ruleToEdit == null) "Aggiunto alla Blacklist" else "Regola aggiornata"
+                    val msg = if (ruleToEdit == null && numberToAddFromLog.isEmpty()) "Aggiunto alla Blacklist" else "Regola aggiornata"
                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                 }
                 showAddDialog = false
                 ruleToEdit = null
+                numberToAddFromLog = ""
             }
         )
     }
@@ -334,42 +349,38 @@ fun MainScreen(
                 }
             }
 
-            if (blacklistRules.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .weight(1f),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "La tua blacklist è vuota",
-                        style = MaterialTheme.typography.bodyLarge
-                    )
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .weight(1f)
-                        .padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(vertical = 16.dp)
-                ) {
-                    items(blacklistRules, key = { it.id }) { rule ->
-                        BlacklistRuleItem(
-                            rule = rule,
-                            onEdit = { ruleToEdit = rule },
-                            onDelete = {
-                                scope.launch {
-                                    withContext(Dispatchers.IO) {
-                                        dao.deleteRule(rule)
-                                    }
-                                    Toast.makeText(context, "Regola rimossa", Toast.LENGTH_SHORT).show()
-                                }
+            TabRow(selectedTabIndex = selectedTab) {
+                Tab(
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    text = { Text("Blacklist") },
+                    icon = { Icon(Icons.Default.Block, contentDescription = null) }
+                )
+                Tab(
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    text = { Text("Recenti") },
+                    icon = { Icon(Icons.Default.Call, contentDescription = null) }
+                )
+            }
+
+            when (selectedTab) {
+                0 -> BlacklistTab(
+                    blacklistRules = blacklistRules,
+                    onEdit = { ruleToEdit = it },
+                    onDelete = { rule ->
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                dao.deleteRule(rule)
                             }
-                        )
+                            Toast.makeText(context, "Regola rimossa", Toast.LENGTH_SHORT).show()
+                        }
                     }
-                }
+                )
+                1 -> CallLogTab(
+                    entries = callLogEntries,
+                    onAdd = { numberToAddFromLog = it }
+                )
             }
         }
     }
@@ -596,6 +607,113 @@ fun InfoScreen(onBack: () -> Unit) {
             )
             Spacer(modifier = Modifier.weight(1f))
             Text("Sviluppato con ❤️ per Android", style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
+
+@Composable
+fun BlacklistTab(
+    blacklistRules: List<BlacklistRule>,
+    onEdit: (BlacklistRule) -> Unit,
+    onDelete: (BlacklistRule) -> Unit
+) {
+    if (blacklistRules.isEmpty()) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "La tua blacklist è vuota",
+                style = MaterialTheme.typography.bodyLarge
+            )
+        }
+    } else {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(vertical = 16.dp)
+        ) {
+            items(blacklistRules, key = { it.id }) { rule ->
+                BlacklistRuleItem(
+                    rule = rule,
+                    onEdit = { onEdit(rule) },
+                    onDelete = { onDelete(rule) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun CallLogTab(
+    entries: List<CallLogEntry>,
+    onAdd: (String) -> Unit
+) {
+    if (entries.isEmpty()) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "Nessuna chiamata recente trovata",
+                style = MaterialTheme.typography.bodyLarge
+            )
+        }
+    } else {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(vertical = 16.dp)
+        ) {
+            items(entries) { entry ->
+                CallLogItem(entry = entry, onAdd = { onAdd(entry.number) })
+            }
+        }
+    }
+}
+
+@Composable
+fun CallLogItem(entry: CallLogEntry, onAdd: () -> Unit) {
+     Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        )
+    ) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = entry.cachedName ?: entry.number,
+                    style = MaterialTheme.typography.titleMedium
+                )
+                if (entry.cachedName != null) {
+                    Text(
+                        text = entry.number,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Text(
+                    text = DateUtils.getRelativeTimeSpanString(entry.date).toString(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            
+            IconButton(onClick = onAdd) {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = "Aggiungi a blacklist",
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
         }
     }
 }

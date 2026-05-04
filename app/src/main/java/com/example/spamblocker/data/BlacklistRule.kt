@@ -1,6 +1,7 @@
 package com.example.spamblocker.data
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 object MatchType {
@@ -14,7 +15,10 @@ object BlockAction {
     const val ALLOW = "ALLOW"
 }
 
-@Entity(tableName = "blacklist_rules")
+@Entity(
+    tableName = "blacklist_rules",
+    indices = [Index(value = ["number"], unique = true)]
+)
 data class BlacklistRule(
     @PrimaryKey(autoGenerate = true)
     val id: Int = 0,
